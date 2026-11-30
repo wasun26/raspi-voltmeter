@@ -54,10 +54,19 @@ The Pi needs internet access for the check and for any new Python packages.
 The updater does not run `sudo` or upgrade Raspberry Pi OS packages; hardware
 or system package changes still require an administrator.
 
-Keep site-specific code edits out of tracked files. Changes to `config.py` or
-other tracked files block the automated update to protect those edits. Saved
-CSV files in `logs/` and `recording_settings.json` remain on the Pi. Updating
-stops acquisition and creates a measurement gap before the app restarts.
+The in-app update stops acquisition before restarting and requires tracked code
+without local edits. Operators can also close the app and double-click
+`UPDATE_VOLTMETER.sh` in the project folder. Choose **Run in Terminal** if
+prompted, then open `RUN_VOLTMETER.sh` after the update succeeds. The script
+syncs `main` to `origin/main` and saves displaced local commits and tracked
+edits for the maintainer. Saved CSV files and settings stay on the Pi.
+Details and the locations of Git backups appear in `update.log`.
+
+For the first rollout, publish the changes to `origin/main`, then give the
+operator just `UPDATE_VOLTMETER.sh` from that release. Copy it into the existing
+Git installation folder, beside `RUN_VOLTMETER.sh`. If needed, open its file
+properties and enable execution, then double-click it. The script saves the
+supplied copy under `.git` when the release adds the updater itself.
 
 ### Prerequisites
 

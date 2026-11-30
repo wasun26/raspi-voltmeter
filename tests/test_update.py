@@ -1,5 +1,7 @@
 """Exercise updates against a local Git remote without internet access."""
 from pathlib import Path
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -66,6 +68,81 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(UpdateError, "Local code changes"):
             check_for_update(self.installed)
         self.assertEqual(path.read_text(encoding="utf-8"), "site edit\n")
+
+    def run_launcher(self):
+        source = Path(app_update.__file__).parent
+        launcher = self.installed / "RUN_VOLTMETER.sh"
+        shutil.copy2(source / launcher.name, launcher)
+        shutil.copy2(source / "app_update.py", self.installed)
+        venv_bin = self.installed / ".venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        (venv_bin / "python").symlink_to(sys.executable)
+        notify = self.installed / "notify-send"
+        notify.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        notify.chmod(0o755)
+        (self.installed / "main.py").write_text(
+            "import os\nprint('App opened', os.getenv('VOLTMETER_STARTUP_UPDATE', ''))\n",
+            encoding="utf-8",
+        )
+        env = dict(os.environ, PATH=f"{self.installed}{os.pathsep}{os.environ['PATH']}")
+        result = subprocess.run(["bash", str(launcher)], cwd=self.installed.parent,
+                                env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return (self.installed / "launcher.log").read_text(encoding="utf-8")
+
+    def test_launcher_checks_for_new_commit_with_same_version_and_keeps_edits(self):
+        current = self.git(self.installed, "rev-parse", "HEAD")
+        (self.publisher / "main.py").write_text("print('new')\n", encoding="utf-8")
+        self.commit("new commit, same version")
+        self.git(self.publisher, "push")
+        available = self.git(self.publisher, "rev-parse", "HEAD")
+
+        log = self.run_launcher()
+
+        self.assertIn(f"App opened มีอัปเดตโปรแกรม ({current[:8]} → {available[:8]})", log)
+        self.assertEqual(self.git(self.installed, "rev-parse", "HEAD"), current)
+        self.assertIn("App opened", (self.installed / "main.py").read_text(encoding="utf-8"))
+
+    def test_launcher_opens_app_when_remote_is_unavailable(self):
+        self.git(self.installed, "remote", "set-url", "origin", str(self.remote.parent / "missing.git"))
+
+        log = self.run_launcher()
+
+        self.assertIn("Startup update check failed", log)
+        self.assertIn("App opened", log)
+
+    def test_deploying_only_the_updater_adds_the_rest_of_the_release(self):
+        source = Path(app_update.__file__).with_name("UPDATE_VOLTMETER.sh")
+        supplied = self.installed / source.name
+        shutil.copy2(source, supplied)
+        shipped = self.publisher / source.name
+        shutil.copy2(source, shipped)
+        shipped.write_text(shipped.read_text(encoding="utf-8") + "\n# Published copy\n",
+                           encoding="utf-8")
+        (self.publisher / "main.py").write_text("print('new')\n", encoding="utf-8")
+        (self.publisher / "release-file.txt").write_text("published contents", encoding="utf-8")
+        self.commit("publish updater and application")
+        self.git(self.publisher, "push")
+
+        collision = self.installed / "release-file.txt"
+        collision.write_text("local contents", encoding="utf-8")
+        result = subprocess.run([str(supplied)], cwd=self.installed.parent,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(supplied.read_bytes(), source.read_bytes())
+        self.assertEqual(collision.read_text(encoding="utf-8"), "local contents")
+        collision.unlink()
+
+        result = subprocess.run([str(supplied)], cwd=self.installed.parent,
+                                capture_output=True, text=True, timeout=15)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.git(self.installed, "rev-parse", "HEAD"),
+                         self.git(self.publisher, "rev-parse", "HEAD"))
+        self.assertEqual(supplied.read_bytes(), shipped.read_bytes())
+        backup, = (self.installed / ".git").glob(f"voltmeter-launcher-backup.*/{source.name}")
+        self.assertEqual(backup.read_bytes(), source.read_bytes())
+        self.assertEqual((self.installed / "main.py").read_text(encoding="utf-8"), "print('new')\n")
 
     def test_dependency_failure_leaves_old_code_in_place(self):
         (self.publisher / "requirements.txt").write_text("new-package==1\n", encoding="utf-8")

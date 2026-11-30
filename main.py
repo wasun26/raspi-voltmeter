@@ -96,6 +96,9 @@ def main():
         collection_ui_refresh_ms=DEFAULT.get("collection_ui_refresh_ms", 3000),
     )
     win.show()
+    startup_update = os.environ.pop("VOLTMETER_STARTUP_UPDATE", "")
+    if startup_update:
+        win.statusBar().showMessage(startup_update, 15000)
 
     try:
         result = app.exec()

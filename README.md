@@ -173,6 +173,31 @@ changed, the app resumes the prior recording setup in a new CSV file.
 This update path has been tested with mock data and a local Git remote. It has
 not yet been validated on Raspberry Pi hardware.
 
+### Update from the Raspberry Pi file manager
+
+`RUN_VOLTMETER.sh` checks `origin/main` before each launch. It shows a desktop
+notification when new code is available, or a message in the app's status bar
+if desktop notifications are unavailable. The check also catches new commits
+with the same release number. The app still opens if the check fails or the
+Pi is offline. An available update or a check failure is logged in `launcher.log`.
+
+Close Piezoelectric Monitor, then double-click `UPDATE_VOLTMETER.sh` in the
+project folder. If prompted, choose **Run in Terminal** to see the result.
+After a successful update, open `RUN_VOLTMETER.sh` as usual.
+For a first rollout to an older Git installation, copy the published
+`UPDATE_VOLTMETER.sh` into the project folder and run it the same way.
+
+The script syncs the installed checkout's `main` branch to `origin/main`, even
+if the two histories differ. It saves local commits that would lose their
+branch reference under `backup/voltmeter-*`, and saves staged and unstaged code
+edits in `git stash` for the maintainer to recover. Those saved edits are kept
+separately from the updated code. CSV recordings, saved settings, and other
+untracked or ignored files stay in place. If a path collision could overwrite a
+local file, the update stops and records details in `update.log`.
+
+The script updates code only. Use the in-app updater for an update that also
+installs changed Python requirements.
+
 ## Useful Commands
 
 Run terminal monitor with mock ADC:

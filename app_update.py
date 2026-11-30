@@ -45,10 +45,15 @@ def _git(repo, *args, timeout=120):
     return _run("git", *args, repo=repo, timeout=timeout)
 
 
-def _check_local_checkout(repo):
+def _repo_root(repo):
     repo = Path(repo).resolve()
     if Path(_git(repo, "rev-parse", "--show-toplevel")).resolve() != repo:
         raise UpdateError("The app must be installed from its Git repository.")
+    return repo
+
+
+def _check_local_checkout(repo):
+    repo = _repo_root(repo)
     if _git(repo, "branch", "--show-current") != "main":
         raise UpdateError("Updates require the main branch. Ask the maintainer to check this installation.")
     if _git(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}") != "origin/main":
@@ -100,3 +105,31 @@ def install_update(repo, info, python=sys.executable):
             _run(python, "-m", "pip", "install", "-r", str(requirement_file),
                  repo=repo, timeout=600)
     _git(repo, "merge", "--ff-only", info.available)
+
+
+def startup_update_message(repo):
+    """Compare with the current remote main without touching application files."""
+    repo = _repo_root(repo)
+    remote_main = "refs/remotes/origin/main"
+    _git(repo, "fetch", "--no-tags", "origin", f"+refs/heads/main:{remote_main}", timeout=5)
+    current = _git(repo, "rev-parse", "HEAD")
+    available = _git(repo, "rev-parse", remote_main)
+    if not _git(repo, "rev-list", "-1", f"{current}..{available}"):
+        return ""
+
+    current_version = _version_at(repo, current)
+    available_version = _version_at(repo, available)
+    if current_version and available_version and current_version != available_version:
+        detail = f"v{current_version} → v{available_version}"
+    else:
+        detail = f"{current[:8]} → {available[:8]}"
+    return f"มีอัปเดตโปรแกรม ({detail}) ใช้ Check for updates ในแอป หรือเปิด UPDATE_VOLTMETER.sh"
+
+
+if __name__ == "__main__":
+    try:
+        message = startup_update_message(Path(__file__).resolve().parent)
+    except UpdateError as exc:
+        sys.exit(f"Startup update check failed: {exc}")
+    if message:
+        print(message)
