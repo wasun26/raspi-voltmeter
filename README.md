@@ -163,8 +163,10 @@ current CSV, updates code with a fast-forward merge, installs changed Python
 requirements if needed, and reopens. Choose **Start measurement** to begin a new
 CSV session after the update.
 
-The update preserves `logs/`, `recording_settings.json`, and other untracked
-data. It refuses to overwrite locally edited tracked code (including
+The update preserves CSV recordings in `logs/` or a custom recording folder,
+saved recording and gain settings, and other untracked or ignored files.
+If incoming code would overwrite a local file or replace a local directory,
+the update stops. It refuses to overwrite locally edited tracked code (including
 `config.py`) or to merge diverged Git history; ask the maintainer to handle
 those cases. Use a Git clone rather than a downloaded ZIP, and keep the Pi
 connected to the internet for update checks. If an update fails before code is
@@ -175,11 +177,12 @@ not yet been validated on Raspberry Pi hardware.
 
 ### Update from the Raspberry Pi file manager
 
-`RUN_VOLTMETER.sh` checks `origin/main` before each launch. It shows a desktop
-notification when new code is available, or a message in the app's status bar
-if desktop notifications are unavailable. The check also catches new commits
-with the same release number. The app still opens if the check fails or the
-Pi is offline. An available update or a check failure is logged in `launcher.log`.
+`RUN_VOLTMETER.sh` checks `origin/main` before each launch. When new code is
+available, the app opens the **Check for updates** dialog. Choose **Update and
+restart** to install it or **Close** to continue using the installed version.
+The check also catches new commits with the same release number. The app still
+opens if the check fails or the Pi is offline. An available update or a check
+failure is logged in `launcher.log`.
 
 Close Piezoelectric Monitor, then double-click `UPDATE_VOLTMETER.sh` in the
 project folder. If prompted, choose **Run in Terminal** to see the result.

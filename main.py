@@ -1,7 +1,7 @@
 import sys
 import os
 from pathlib import Path
-from PyQt6.QtCore import QLocale
+from PyQt6.QtCore import QLocale, QTimer
 from PyQt6.QtWidgets import QApplication
 
 from app_version import APP_NAME, APP_VERSION
@@ -96,9 +96,8 @@ def main():
         collection_ui_refresh_ms=DEFAULT.get("collection_ui_refresh_ms", 3000),
     )
     win.show()
-    startup_update = os.environ.pop("VOLTMETER_STARTUP_UPDATE", "")
-    if startup_update:
-        win.statusBar().showMessage(startup_update, 15000)
+    if os.environ.pop("VOLTMETER_STARTUP_UPDATE", ""):
+        QTimer.singleShot(0, win.show_update_dialog)
 
     try:
         result = app.exec()

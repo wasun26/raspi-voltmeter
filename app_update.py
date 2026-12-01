@@ -97,6 +97,12 @@ def install_update(repo, info, python=sys.executable):
     if not info.needs_update:
         return
     _require_fast_forward(repo, info.current, info.available)
+    # Git can replace an empty directory even with --no-overwrite-ignore.
+    added = _git(repo, "diff", "--no-renames", "--name-status", "--diff-filter=A",
+                 "-z", info.current, info.available, "--")
+    for path in added.split("\0")[1::2]:
+        if (repo / path).is_dir():
+            raise UpdateError(f"The update would replace a local folder: {path}")
     if info.requirements_changed:
         requirements = _git(repo, "show", f"{info.available}:requirements.txt")
         with tempfile.TemporaryDirectory(prefix="voltmeter_update_") as temp:
@@ -104,7 +110,7 @@ def install_update(repo, info, python=sys.executable):
             requirement_file.write_text(requirements + "\n", encoding="utf-8")
             _run(python, "-m", "pip", "install", "-r", str(requirement_file),
                  repo=repo, timeout=600)
-    _git(repo, "merge", "--ff-only", info.available)
+    _git(repo, "merge", "--ff-only", "--no-overwrite-ignore", info.available)
 
 
 def startup_update_message(repo):

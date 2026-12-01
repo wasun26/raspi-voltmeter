@@ -424,7 +424,7 @@ class MainWindow(QMainWindow):
         mode_toolbar.addAction(self.measurement_action)
         mode_toolbar.addSeparator()
         self.update_action = QAction("Check for updates", self)
-        self.update_action.triggered.connect(self._show_update_dialog)
+        self.update_action.triggered.connect(self.show_update_dialog)
         mode_toolbar.addAction(self.update_action)
         self.addToolBar(mode_toolbar)
 
@@ -1012,7 +1012,7 @@ class MainWindow(QMainWindow):
         step = max(1, int(len(x_vals) / self.plot_max_points))
         return x_vals[::step], y_vals[::step]
 
-    def _show_update_dialog(self):
+    def show_update_dialog(self):
         from gui.update_dialog import UpdateDialog
         UpdateDialog(self).exec()
 

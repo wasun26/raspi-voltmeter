@@ -73,6 +73,19 @@ update_checkout() {
         return 0
     fi
 
+    # Git can replace an empty directory even with --no-overwrite-ignore.
+    git diff --no-renames --name-only --diff-filter=A -z "$current" "$target" -- | (
+        while IFS= read -r -d '' path; do
+            if [ -d "$path" ]; then
+                printf 'The update would replace a local folder: %q\n' "$path"
+                exit 1
+            fi
+        done
+    ) || {
+        UPDATE_MESSAGE="ตรวจสอบโฟลเดอร์ในเครื่องไม่ผ่าน กรุณาแจ้งผู้ดูแล"
+        return 1
+    }
+
     backup_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
     if local_main=$(git rev-parse --verify --quiet refs/heads/main) &&
        ! git merge-base --is-ancestor "$local_main" "$target"; then

@@ -21,10 +21,7 @@ cd "$PROJECT_DIR" || exit 1
 if MESSAGE=$(GIT_TERMINAL_PROMPT=0 "$VENV_PYTHON" -m app_update 2>>"$LOG_FILE") &&
     [ -n "$MESSAGE" ]; then
     printf '%s\n' "$MESSAGE" | tee -a "$LOG_FILE"
-    if ! command -v notify-send >/dev/null 2>&1 ||
-        ! notify-send -- "Piezoelectric Monitor" "$MESSAGE" >>"$LOG_FILE" 2>&1; then
-        export VOLTMETER_STARTUP_UPDATE="$MESSAGE"
-    fi
+    export VOLTMETER_STARTUP_UPDATE="$MESSAGE"
 fi
 
 exec "$VENV_PYTHON" "$PROJECT_DIR/main.py" >>"$LOG_FILE" 2>&1
