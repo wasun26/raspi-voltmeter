@@ -1,4 +1,4 @@
-"""Create a Raspberry Pi OS installation ZIP from this checkout."""
+"""Create platform-specific installation ZIPs from this checkout."""
 
 import re
 from pathlib import Path
@@ -11,17 +11,21 @@ RELEASE_FILES = (
     "SETUP.md",
     "VERSION",
     "requirements.txt",
-    "setup.sh",
-    "RUN_VOLTMETER.sh",
     "app_update.py",
     "app_version.py",
     "config.py",
     "main.py",
     "serial_monitor.py",
 )
+PLATFORM_FILES = {
+    "windows": ("setup.ps1", "run_voltmeter.bat"),
+    "macos": ("setup.sh", "RUN_VOLTMETER.sh"),
+    "linux": ("setup.sh", "RUN_VOLTMETER.sh"),
+    "raspberry-pi-os": ("setup.sh", "RUN_VOLTMETER.sh"),
+}
 
 
-def build() -> Path:
+def build() -> list[Path]:
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError(f"Expected VERSION in major.minor.patch format, got {version!r}")
@@ -30,9 +34,17 @@ def build() -> Path:
     for directory in ("core", "gui", "hardware"):
         files.extend(sorted((ROOT / directory).rglob("*.py")))
 
-    name = f"piezoelectric-monitor-{version}-raspberry-pi-os"
-    output = ROOT / "dist" / f"{name}.zip"
-    output.parent.mkdir(exist_ok=True)
+    dist = ROOT / "dist"
+    dist.mkdir(exist_ok=True)
+    return [
+        write_package(dist, f"piezoelectric-monitor-{version}-{platform}",
+                      files + [ROOT / name for name in installers])
+        for platform, installers in PLATFORM_FILES.items()
+    ]
+
+
+def write_package(dist: Path, name: str, files: list[Path]) -> Path:
+    output = dist / f"{name}.zip"
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
         for path in files:
             relative_path = path.relative_to(ROOT).as_posix()
@@ -42,9 +54,12 @@ def build() -> Path:
             content = path.read_bytes()
             if path.suffix == ".sh":
                 content = content.replace(b"\r\n", b"\n")
+            elif path.suffix == ".bat":
+                content = content.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             archive.writestr(member, content, compress_type=ZIP_DEFLATED)
     return output
 
 
 if __name__ == "__main__":
-    print(build().relative_to(ROOT).as_posix())
+    for package in build():
+        print(package.relative_to(ROOT).as_posix())

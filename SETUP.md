@@ -30,6 +30,35 @@ Setup instructions for Raspberry Pi OS and development machines.
 In the GUI, confirm the ADC and channel selection, then choose **Start measurement**
 to begin acquisition and CSV recording.
 
+## Install from a GitHub Release
+
+Download and extract the ZIP for your platform from [GitHub Releases](https://github.com/wasun26/raspi-voltmeter/releases).
+Use a writable folder and open a terminal there. The ZIPs include the application
+and setup scripts. Windows, macOS, and desktop Linux require Python 3 with venv
+support. Setup needs internet access to install dependencies.
+
+| Platform | Set up once | Open the application |
+| --- | --- | --- |
+| Windows | `powershell -ExecutionPolicy Bypass -File setup.ps1` | `run_voltmeter.bat` |
+| macOS | `bash setup.sh` | `bash RUN_VOLTMETER.sh` |
+| Desktop Linux | `bash setup.sh` | `bash RUN_VOLTMETER.sh` |
+| Raspberry Pi OS with a desktop | `bash setup.sh` | `bash RUN_VOLTMETER.sh` |
+
+On Raspberry Pi OS, setup upgrades system packages and installs the SPI and GPIO
+dependencies. Reboot if setup enables SPI or changes group permissions. Use this
+platform with the ADS1256. The other platforms use MockAdc on desktop computers.
+ZIP installations use manual updates. Keep existing measurement CSVs and any
+`gain_settings.json` or `recording_settings.json` when switching folders.
+
+## Build and publish release packages
+
+For a local build, run `python scripts/build_release.py` from the repository root.
+The script writes four ZIPs to `dist/` using the number in `VERSION`.
+On GitHub, **Actions → Build release packages → Run workflow** builds and
+checks the ZIPs and uploads them as an artifact. To publish a release, push
+a `v`-prefixed tag matching `VERSION` on the commit to release. The workflow
+checks the packages and attaches each ZIP separately to the GitHub Release.
+
 ## macOS
 
 Python 3 is required. Then run:
@@ -37,30 +66,13 @@ Python 3 is required. Then run:
 ```bash
 cd /path/to/raspi-voltmeter
 bash setup.sh
-./run_voltmeter.sh
+./RUN_VOLTMETER.sh
 ```
 
 The macOS path creates `.venv`, installs `requirements.txt`, and skips the
 Raspberry Pi-only GPIO/SPI setup. With `adc.type = "auto"`, it uses `MockAdc`.
 
 ## Raspberry Pi OS
-
-### Build and install the GitHub Actions package
-
-Once the workflow is on the repository's default branch, open **Actions → Build
-Raspberry Pi OS package → Run workflow**. Download the versioned ZIP from the
-completed run's **Artifacts** section. For a local build, run
-`python scripts/build_raspberry_pi.py` from the repository root. The script
-writes the ZIP to `dist/` using the number in `VERSION`.
-
-Extract the ZIP into a writable folder on Raspberry Pi OS with a desktop.
-Open a terminal in the extracted folder and run `bash setup.sh`. The setup
-script upgrades system packages and installs the app's dependencies. Reboot
-if setup enables SPI or changes group permissions, then open
-`RUN_VOLTMETER.sh` from the extracted folder or run `bash RUN_VOLTMETER.sh`.
-The ZIP uses manual updates. Keep existing measurement CSVs and any
-`gain_settings.json` or `recording_settings.json` when switching folders.
-To use Git-based in-app updates, install with `git clone` as described below.
 
 ### Prepare one-click updates
 

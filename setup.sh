@@ -1,5 +1,5 @@
 #!/bin/bash
-# Complete setup script for Raspberry Pi OS
+# Setup script for Raspberry Pi OS, macOS, and Linux
 # Run: bash setup.sh
 
 set -e
@@ -23,14 +23,17 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
 OS_NAME="$(uname -s)"
+PI_MODEL=""
+if [ -r /proc/device-tree/model ]; then
+    PI_MODEL="$(tr -d '\000' < /proc/device-tree/model)"
+fi
 
-# macOS development setup. Raspberry Pi-only packages and interface setup are
-# skipped; adc.type=auto will use MockAdc on this platform.
-if [ "$OS_NAME" = "Darwin" ]; then
-    echo -e "${GREEN}✓ macOS detected: $(uname -m)${NC}"
+# Portable setup for systems using MockAdc.
+if [[ "$PI_MODEL" != *"Raspberry Pi"* ]]; then
+    echo -e "${GREEN}✓ $OS_NAME detected: $(uname -m)${NC}"
 
     if ! command -v python3 >/dev/null 2>&1; then
-        echo -e "${RED}Python 3 was not found. Install it from python.org or Homebrew first.${NC}" >&2
+        echo -e "${RED}Python 3 was not found. Install Python 3 with venv support first.${NC}" >&2
         exit 1
     fi
 
@@ -46,12 +49,12 @@ if [ "$OS_NAME" = "Darwin" ]; then
     echo -e "\n${YELLOW}[2/2] Installing Python packages...${NC}"
     .venv/bin/python -m pip install --upgrade pip
     .venv/bin/python -m pip install -r requirements.txt
-    chmod +x "$SCRIPT_DIR/run_voltmeter.sh"
+    chmod +x "$SCRIPT_DIR/RUN_VOLTMETER.sh"
 
     echo -e "\n${GREEN}=========================================="
-    echo "✓ macOS setup complete (MockAdc mode)"
+    echo "✓ Setup complete (MockAdc mode)"
     echo "==========================================${NC}"
-    echo "Run: ./run_voltmeter.sh"
+    echo "Run: ./RUN_VOLTMETER.sh"
     exit 0
 fi
 
@@ -68,11 +71,7 @@ case "$ARCH" in
         ;;
 esac
 
-PI_MODEL=""
-if [ -r /proc/device-tree/model ]; then
-    PI_MODEL="$(tr -d '\000' < /proc/device-tree/model)"
-    echo "Detected board: ${PI_MODEL}"
-fi
+echo "Detected board: ${PI_MODEL}"
 
 # Pi 5 uses the RP1 GPIO controller. rpi-lgpio provides the RPi.GPIO-compatible
 # API used by the Waveshare-style ADS1256 driver. Older models use RPi.GPIO.

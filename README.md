@@ -37,9 +37,9 @@ Configuration lives in `config.py`.
 
 ## Quick Start
 
-### Raspberry Pi OS
+Download the ZIP for your operating system from [GitHub Releases](https://github.com/wasun26/raspi-voltmeter/releases). See the [installation guide](SETUP.md#install-from-a-github-release).
 
-For a versioned installation ZIP, follow the [GitHub Actions build instructions](SETUP.md#build-and-install-the-github-actions-package).
+### Raspberry Pi OS
 
 ```bash
 cd /path/to/raspi-voltmeter
@@ -60,7 +60,7 @@ python main.py
 ```bash
 cd /path/to/raspi-voltmeter
 bash setup.sh
-./run_voltmeter.sh
+./RUN_VOLTMETER.sh
 ```
 
 The macOS setup skips Raspberry Pi hardware packages. With `adc.type = "auto"`,

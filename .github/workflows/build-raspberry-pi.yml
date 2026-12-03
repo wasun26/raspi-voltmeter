@@ -1,7 +1,10 @@
-name: Build Raspberry Pi OS package
+name: Build release packages
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 permissions:
   contents: read
@@ -14,27 +17,61 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build installation ZIP
-        id: package
+      - name: Build installation ZIPs
         run: |
-          package=$(python3 scripts/build_raspberry_pi.py)
-          python3 -m zipfile -t "$package"
-          echo "path=$package" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$(cat VERSION)" ]]; then
+            echo 'The release tag must match VERSION.' >&2
+            exit 1
+          fi
+          python3 scripts/build_release.py
 
-      - name: Check the packaged launcher and run a mock scan
-        env:
-          PACKAGE: ${{ steps.package.outputs.path }}
+      - name: Verify every ZIP and run mock scans
         run: |
-          extracted=$(mktemp -d)
-          python3 -m zipfile -e "$PACKAGE" "$extracted"
-          cd "$extracted"/*/
-          bash -n setup.sh
-          bash -n RUN_VOLTMETER.sh
-          python3 serial_monitor.py --mock --rate 5 --channels 0-1,2-3,4-5 --count 5
+          for package in dist/*.zip; do
+            python3 -m zipfile -t "$package"
+            extracted=$(mktemp -d)
+            python3 -m zipfile -e "$package" "$extracted"
+            (
+              cd "$extracted"/*/
+              if [[ -f setup.sh ]]; then
+                bash -n setup.sh
+                bash -n RUN_VOLTMETER.sh
+              fi
+              python3 serial_monitor.py --mock --rate 5 --channels 0-1,2-3,4-5 --count 5
+            )
+          done
 
-      - name: Upload installation ZIP
+      - name: Upload installation ZIPs
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ steps.package.outputs.path }}
-          archive: false
+          name: installation-zips
+          path: dist/*.zip
           if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installation-zips
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Piezoelectric Monitor $GITHUB_REF_NAME" --notes-file - <<EOF
+          Download the installation ZIP for Windows, macOS, Linux, or Raspberry Pi OS and extract it before running setup.
+
+          - Windows: run setup.ps1 with PowerShell, then open run_voltmeter.bat.
+          - macOS and Linux: run bash setup.sh, then bash RUN_VOLTMETER.sh. These packages use MockAdc on desktop computers.
+          - Raspberry Pi OS: run bash setup.sh, reboot if prompted, then run bash RUN_VOLTMETER.sh. Use this package for the ADS1256.
+
+          Python and internet access for dependencies are required. See the [installation guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/SETUP.md#install-from-a-github-release).
+          EOF
