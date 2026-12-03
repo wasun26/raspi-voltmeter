@@ -45,6 +45,23 @@ Raspberry Pi-only GPIO/SPI setup. With `adc.type = "auto"`, it uses `MockAdc`.
 
 ## Raspberry Pi OS
 
+### Build and install the GitHub Actions package
+
+Once the workflow is on the repository's default branch, open **Actions → Build
+Raspberry Pi OS package → Run workflow**. Download the versioned ZIP from the
+completed run's **Artifacts** section. For a local build, run
+`python scripts/build_raspberry_pi.py` from the repository root. The script
+writes the ZIP to `dist/` using the number in `VERSION`.
+
+Extract the ZIP into a writable folder on Raspberry Pi OS with a desktop.
+Open a terminal in the extracted folder and run `bash setup.sh`. The setup
+script upgrades system packages and installs the app's dependencies. Reboot
+if setup enables SPI or changes group permissions, then open
+`RUN_VOLTMETER.sh` from the extracted folder or run `bash RUN_VOLTMETER.sh`.
+The ZIP uses manual updates. Keep existing measurement CSVs and any
+`gain_settings.json` or `recording_settings.json` when switching folders.
+To use Git-based in-app updates, install with `git clone` as described below.
+
 ### Prepare one-click updates
 
 Install the project using `git clone` and keep its `main` branch tracking

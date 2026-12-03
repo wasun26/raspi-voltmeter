@@ -39,6 +39,8 @@ Configuration lives in `config.py`.
 
 ### Raspberry Pi OS
 
+For a versioned installation ZIP, follow the [GitHub Actions build instructions](SETUP.md#build-and-install-the-github-actions-package).
+
 ```bash
 cd /path/to/raspi-voltmeter
 bash setup.sh

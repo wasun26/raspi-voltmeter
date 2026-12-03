@@ -1,0 +1,40 @@
+name: Build Raspberry Pi OS package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build installation ZIP
+        id: package
+        run: |
+          package=$(python3 scripts/build_raspberry_pi.py)
+          python3 -m zipfile -t "$package"
+          echo "path=$package" >> "$GITHUB_OUTPUT"
+
+      - name: Check the packaged launcher and run a mock scan
+        env:
+          PACKAGE: ${{ steps.package.outputs.path }}
+        run: |
+          extracted=$(mktemp -d)
+          python3 -m zipfile -e "$PACKAGE" "$extracted"
+          cd "$extracted"/*/
+          bash -n setup.sh
+          bash -n RUN_VOLTMETER.sh
+          python3 serial_monitor.py --mock --rate 5 --channels 0-1,2-3,4-5 --count 5
+
+      - name: Upload installation ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.path }}
+          archive: false
+          if-no-files-found: error
