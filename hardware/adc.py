@@ -7,17 +7,41 @@ from typing import Optional
 
 class AdcDevice:
     """Base class for ADC devices."""
+    input_count = 10
+    max_gain = 64
+    max_code = 0x7FFFFF
+    differential_scale = 2
 
     def read_voltage(self, channel: int = 0) -> float:
         """Read a single voltage from the given channel in volts."""
         raise NotImplementedError()
 
 
+def full_scale_voltage(adc, gain=None):
+    if gain is None:
+        gain = adc.gain
+    return adc.vref / gain * (1 if adc.single_ended else getattr(adc, "differential_scale", 2))
+
+
+def validate_channels(channels, input_count, single_ended):
+    for channel in channels:
+        if isinstance(channel, (tuple, list)):
+            if len(channel) != 2 or channel[0] == channel[1]:
+                raise ValueError(f"Expected two distinct analog inputs: {channel}")
+            pins = channel
+        else:
+            if not single_ended:
+                raise ValueError(f"Differential mode requires a pair, for example 0-1: {channel}")
+            pins = (channel,)
+        if any(not isinstance(pin, int) or not 0 <= pin < input_count for pin in pins):
+            raise ValueError(f"Analog input out of range (0–{input_count - 1}): {channel}")
+
+
 class MockAdc(AdcDevice):
     """Mock ADC that behaves closer to real hardware.
 
     - Holds last sample if read faster than sample rate
-    - Quantizes to 24-bit resolution
+    - Quantizes to the configured signed resolution
     - Can simulate communication errors
     """
 
@@ -68,16 +92,13 @@ class MockAdc(AdcDevice):
         self._last_samples.clear()
 
     def _quantize(self, value: float) -> float:
-        full_scale = self.vref / max(self.gain, 1)
-        if not self.single_ended:
-            full_scale *= 2.0
+        full_scale = full_scale_voltage(self)
         if self.single_ended:
             value = max(0.0, min(full_scale, value))
         else:
             value = max(-full_scale, min(full_scale, value))
 
-        # 24-bit signed range for ADS1256
-        full_scale_counts = 0x7FFFFF
+        full_scale_counts = self.max_code
         counts = int(round((value / full_scale) * full_scale_counts))
         self.last_raw = counts
         return (counts / full_scale_counts) * full_scale
@@ -119,6 +140,7 @@ class MockAdc(AdcDevice):
 class ADS1256(AdcDevice):
     """ADS1256 24-bit ADC driver for Waveshare High-Precision AD/DA Board (SPI)."""
 
+    input_count = 8
     REG_STATUS = 0x00
     REG_MUX = 0x01
     REG_ADCON = 0x02
@@ -246,9 +268,6 @@ class ADS1256(AdcDevice):
         self.data_rate = self._closest_data_rate(rate_hz)
         self._configure()
 
-    def set_sample_rate(self, rate_hz: float):
-        self.set_data_rate(rate_hz)
-
     def _reset(self):
         self.GPIO.output(self.reset_pin, self.GPIO.HIGH)
         time.sleep(0.2)
@@ -340,6 +359,7 @@ class ADS1256(AdcDevice):
 
     def _read_raw(self) -> int:
         self._wait_drdy()
+        self.last_conversion_unix_s = time.time()
         self._cs_low()
         try:
             self.spi.writebytes([self.CMD_RDATA])

@@ -28,6 +28,7 @@ Thumbs.db
 logs/
 recording_settings.json
 gain_settings.json
+adc_settings.json
 *.log
 *.bak
 *.tmp

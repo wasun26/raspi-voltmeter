@@ -6,29 +6,31 @@ It provides live graphs, CSV recording, a terminal monitor, and a mock ADC.
 
 ## Current Hardware Target
 
-The implemented real ADC driver targets the Waveshare ADS1256-based High-Precision AD/DA board.
+The primary board is the [Waveshare High-Precision AD HAT (SKU 18983)](https://www.waveshare.com/product/ai/expansions/18983.htm).
+The ADS1263 ADC1 driver is implemented. Raspberry Pi hardware validation is pending.
 
-The default application mode is tuned for low-level millivolt differential measurement from a concrete resistance measurement instrument:
+| Setting | ADS1263 default |
+| --- | --- |
+| SPI | Bus 0/device 0, 1 MHz, mode 1 |
+| GPIO | DRDY BCM 17 with pull-up, RESET BCM 18, manual CS BCM 22 |
+| ADC1 | ID 1, 32-bit signed, pulse conversions, Sinc1, 1.1 ms start delay |
+| Reference and gain | Internal 2.5 V, x1 |
+| ADC data rate | 400 SPS |
+| Scan target | 30 complete scans/s |
+| Startup channels | EX1–EX5 |
 
-- SPI library: `spidev`
-- GPIO library: `RPi.GPIO`
-- SPI bus/device: `0, 0`
-- SPI speed: `20000` Hz
-- SPI mode: `0b01`
-- DRDY pin: BCM `17`, pull-up enabled
-- RESET pin: BCM `18`
-- Manual CS pin: BCM `22`
-- Expected ADS1256 chip ID: `3`
-- Input mode: differential, with `EX1` (`AD0-AD1`) enabled at startup
-- PGA gain: `64`
-- ADC data rate: `30` SPS by default
-- Vref: `2.5` V
+In the GUI, pause measurement and open **File → ADC settings** to choose
+**ADS1256** for the older board or **ADS1263** for the five-pair HAT. Select the
+ADC data rate and choose **Apply and restart**. The app remembers the rate for
+each board and opens ready to measure. **Auto** tries ADS1263 and falls back to
+MockAdc. **MockAdc** enables simulation directly.
 
-Configuration lives in `config.py`.
+The ADS1256 profile opens with EX1, x64, 30 SPS and 20 kHz SPI by default.
+For terminal runs select the hardware with `--adc ads1256` or `--adc ads1263`.
 
 ## Features
 
-- ADS1256 driver using `spidev` and `RPi.GPIO`
+- ADS1263 and legacy ADS1256 drivers using `spidev` and `RPi.GPIO`
 - Mock ADC for Windows, macOS, Linux, and non-Raspberry Pi development
 - Safe `auto` mode that falls back to mock ADC when hardware is unavailable
 - Background acquisition manager
@@ -51,7 +53,7 @@ After reboot:
 
 ```bash
 source .venv/bin/activate
-python serial_monitor.py --adc ads1256 --rate 30 --channels 0-1 --count 10
+python serial_monitor.py --adc ads1263 --rate 5 --channels 0-1 --count 10
 python main.py
 ```
 
@@ -87,7 +89,7 @@ monitor starts reading as soon as its command runs.
 
 ## Specimen channels
 
-Pause measurement, select one to three channels in the **Measurement** panel,
+Pause measurement, select up to five channels in the **Measurement** panel,
 choose **Apply channels**, then start measurement. Checkboxes apply to the
 current app session. Set `channels` in `config.py` to change the startup selection.
 
@@ -96,44 +98,44 @@ current app session. Set `channels` in `config.py` to change the startup selecti
 | EX1 | `AD0 − AD1` |
 | EX2 | `AD2 − AD3` |
 | EX3 | `AD4 − AD5` |
+| EX4 | `AD6 − AD7` |
+| EX5 | `AD8 − AD9` |
 
-`AD6 − AD7` is reserved for a spare or reference input. Selecting just EX1 and
-EX3 reads `AD0 − AD1`, then `AD4 − AD5`, skipping EX2. The live readout and plot
-show the enabled specimens. **Voltage trend > Graph layout** defaults to one
-graph per enabled channel. Choose **Combined** to overlay the same traces in one
-graph. You can switch views during measurement and keep the current history.
+The live readout and plot show the enabled specimens. **Voltage trend > Graph
+layout** starts in **Combined** for four or five inputs. Use **Separate by
+channel** for one plot per input. You can switch views during measurement.
+
 Applying a different set starts a new CSV on the
 next reading, with columns for the enabled pairs. Previous files keep their
 headers and data. The default CSV uses pin-based voltage names such as `AD4-AD5_mV`.
 
-The ADS1256 samples the selected channels sequentially. **Scan target** is
-the requested number of complete scans per second. ADC data rate is measured
-in conversions per second. At 30 SPS, three channels with averaging set to 1
-can each get up to 10 readings per second before switching, settling and
-recording overhead. Detailed CSV recording can include each conversion timestamp by pair.
+ADS1263 ADC1 measures the selected pairs sequentially. **Scan target** is the
+requested number of complete scans per second. At averaging 1, a target of 30
+scans/s across five pairs calls for 150 conversions/s. The ADC's nominal 400 SPS
+filter setting is separate from achieved throughput. Switching, settling, SPI,
+host scheduling and recording affect throughput. The terminal reports measured
+scans/s, aggregate readings/s and output samples/s per input. Detailed CSV can
+store each conversion timestamp and signed raw count.
 
 ## Auto gain
 
 Select **Auto** in the Gain control before entering data collection mode. Manual
-gain remains the default (x64). Auto starts at x1 and uses one shared gain across
+gain starts at x1 on ADS1263. Auto starts at x1 and uses one shared gain across
 the sequential channel scan. It reduces one step when any conversion reaches
 80% of full scale; a clipped conversion requests the configured minimum gain.
 It increases one step only after every channel stays below 20% for 10 seconds,
 with a 3-second increase cooldown. Pauses/storage retries reset quiet-time credit.
-These thresholds and x1-x64 limits are configurable in `config.py` under
+These thresholds and gain limits are configurable in `config.py` under
 `auto_gain`; set `enabled=True` there to start unattended sessions in Auto.
 GUI selections are remembered in `gain_settings.json` and restored after restart,
-including an app update; saved choices take precedence over the config default.
+including an app update. A saved x64 preference uses the configured ADS1263 gain at startup.
 The terminal uses its explicit flags/config rather than the GUI preference file.
 
-Gain changes are applied by the acquisition thread between scans. ADS1256 waits
-for DRDY after automatic calibration and verifies the PGA register before reading
-another channel. This introduces measurement gaps; auto gain cannot recover an
-already clipped peak, measure a disconnected floating input meaningfully, or
-protect analog inputs from an unknown sensor voltage. Validate input protection,
-bias/common-mode limits, source impedance and conditioning before specimen tests.
-Nominal differential full scale at VREF 2.5 V is +/-5 V at x1 and +/-78.125 mV at
-x64; each pin's limits relative to AGND must also be satisfied.
+Gain changes are applied between scans. The ADS1263 verifies the PGA register
+and supports x1 to x32. The nominal differential range is ±2.5 V at x1 and
+±78.125 mV at x32. Each pin must also satisfy the common-mode and analog supply
+limits. Review peak voltage, source impedance, protection and bias/return
+before connecting a specimen. [TI ADS1263 datasheet](https://www.ti.com/lit/ds/symlink/ads1263.pdf)
 
 Detailed CSV capture metadata records actual gain, mode, change reason/duration, ADC data
 rate, peak fraction and clipping. Per-channel fields record conversion timestamps
@@ -144,9 +146,9 @@ Voltage-only CSVs keep their voltage columns in Auto. Schema changes start a
 new file. Mock raw counts are simulated. UI reports current
 gain and cumulative clipped scans even when the graph is disabled.
 
-Terminal use: `python serial_monitor.py --mock --auto-gain --rate 5 --channels 0-1,2-3,4-5 --count 5`.
+Terminal use: `python serial_monitor.py --mock --auto-gain --rate 5 --channels 0-1,2-3,4-5,6-7,8-9 --count 5`.
 Auto gain is implemented and mock-tested; settling, calibration gaps and signal
-accuracy on Raspberry Pi/ADS1256 remain to be hardware-validated.
+accuracy on Raspberry Pi/ADS1263 remain to be hardware-validated.
 
 ## Update from the app
 
@@ -211,13 +213,13 @@ Run terminal monitor with mock ADC:
 python serial_monitor.py --mock --rate 5 --count 5
 ```
 
-Run terminal monitor against ADS1256 and fail clearly if hardware cannot initialize:
+Run terminal monitor against ADS1263 and fail clearly if hardware cannot initialize:
 
 ```bash
-python serial_monitor.py --adc ads1256 --rate 30 --channels 0-1 --count 10
+python serial_monitor.py --adc ads1263 --rate 5 --channels 0-1 --count 10
 ```
 
-Run terminal monitor against ADS1256 or fallback mock in `auto` mode:
+Run terminal monitor against ADS1263 or fallback mock in `auto` mode:
 
 ```bash
 python serial_monitor.py --rate 30 --channels 0-1 --count 10
@@ -259,7 +261,7 @@ Run unattended on Raspberry Pi with real hardware (Ctrl+C stops after the pendin
 write finishes; omit `--count` to run indefinitely):
 
 ```bash
-python serial_monitor.py --adc ads1256 --channels 0-1 --rate 30 --quiet --log-dir /path/to/data
+python serial_monitor.py --adc ads1263 --channels 0-1,2-3,4-5,6-7,8-9 --rate 30 --quiet --log-dir /path/to/data
 ```
 
 Use `--adc ads1256` at the test site so missing hardware fails instead of recording
@@ -393,7 +395,9 @@ raspi-voltmeter/
 |-- setup.sh                # Raspberry Pi OS setup helper
 |-- setup.ps1               # Windows development setup helper
 |-- hardware/
-|   `-- adc.py              # MockAdc and ADS1256 driver
+|   |-- adc.py              # MockAdc and legacy ADS1256 driver
+|   |-- ads1263.py          # ADS1263 ADC1 driver
+|   `-- factory.py          # Backend selection
 |-- core/
 |   `-- acquisition.py      # Background acquisition manager
 |-- gui/
@@ -409,29 +413,13 @@ raspi-voltmeter/
   `RPi.GPIO` on Pi 4 and older or the compatible `rpi-lgpio` backend on Pi 5.
 - Double-click `run_voltmeter.sh` in the project folder to start `main.py` with
   `.venv/bin/python`; manual virtualenv activation is not needed.
-- The ADS1256 path requires real Raspberry Pi GPIO/SPI access.
-- Voltage conversion in differential mode uses `Voltage = Raw_Data * 2 * VREF / (8388607 * GAIN)`.
+- Hardware acquisition requires real Raspberry Pi GPIO/SPI access.
+- ADS1263 ADC1 voltage in V is `signed_count * VREF / (2**31 * gain)`.
 - Keep hardware-specific changes inside `hardware/`.
 
 ## Wiring For mV Differential Measurement
 
-Connect the concrete resistance measurement instrument voltage output to the ADS1256 differential input:
-
-| Signal | Waveshare terminal |
-| --- | --- |
-| Positive voltage output | `AD0` / `AIN0` |
-| Negative voltage output | `AD1` / `AIN1` |
-| Reference/common shield, if required by the instrument | instrument manual dependent |
-
-Raspberry Pi to Waveshare board signals are provided through the 40-pin header. The relevant ADS1256 pins are:
-
-| ADS1256 signal | Raspberry Pi BCM |
-| --- | ---: |
-| `DRDY` | 17 |
-| `RESET` | 18 |
-| `CS0` | 22 |
-| `DIN` / MOSI | 10 |
-| `DOUT` / MISO | 9 |
-| `SCK` | 11 |
-
-Do not connect the measured differential pair directly to Raspberry Pi GPIO pins. Connect it only to the ADS1256 analog inputs. Keep the signal leads short and twisted where possible to reduce noise.
+Use the [Setup guide](SETUP.md) for the pinout and bench checks. For each pair,
+route the conditioned positive and negative outputs to the specified AIN
+terminals on the HAT. Confirm the reference/bias return and common-mode voltage
+of each input. [Waveshare pinout](https://www.waveshare.com/wiki/High-Precision_AD_HAT)

@@ -31,7 +31,10 @@ from PyQt6.QtWidgets import (
 
 from gui.chart import create_plot_widget, make_pen
 from core.recording import CsvRecorder, channel_name, columns_for_channels
-from config import SPECIMEN_CHANNELS, save_recording_settings, save_gain_settings
+from core.auto_gain import GAINS
+from hardware.adc import full_scale_voltage
+from config import SPECIMEN_CHANNELS, save_adc_preferences, save_recording_settings, save_gain_settings
+from gui.adc_settings import AdcSettingsDialog
 from gui.recording_settings import RecordingSettingsDialog
 from app_version import APP_NAME, APP_VERSION
 
@@ -47,6 +50,8 @@ class MainWindow(QMainWindow):
         plot_max_points: int = 2000,
         collection_mode: bool = False,
         collection_ui_refresh_ms: int = 3000,
+        adc_preferences=None,
+        adc_error=None,
     ):
         super().__init__()
         self.setLocale(QLocale.c())
@@ -68,7 +73,10 @@ class MainWindow(QMainWindow):
             for ch in self.acq.channels
         }
         self._last = None
-        self._last_error = None
+        self.adc_preferences = adc_preferences
+        self.adc_error = adc_error
+        self.adc_restart_requested = False
+        self._last_error = f"{adc_error} | Open File → ADC settings to change the board." if adc_error else None
         self._error_count = 0
         self._collection_mode = False
         self._collection_ui_refresh_ms = max(1000, int(collection_ui_refresh_ms))
@@ -248,23 +256,26 @@ class MainWindow(QMainWindow):
 
         v.addLayout(control_layout)
         self.channel_checks = {}
-        if not self.acq.adc.single_ended and all(ch in SPECIMEN_CHANNELS for ch in self.acq.channels):
-            channel_row = QHBoxLayout()
-            channel_row.addWidget(QLabel("Channels"))
-            for index, (pair, specimen) in enumerate(SPECIMEN_CHANNELS.items()):
+        input_count = getattr(self.acq.adc, "input_count", 10)
+        # The legacy board reserves AD6–AD7 for a spare/reference signal.
+        specimens = dict(list(SPECIMEN_CHANNELS.items())[:3]) if input_count == 8 else SPECIMEN_CHANNELS
+        if not self.acq.adc.single_ended and all(ch in specimens for ch in self.acq.channels):
+            channel_grid = QGridLayout()
+            channel_grid.addWidget(QLabel("Channels"), 0, 0)
+            for index, (pair, specimen) in enumerate(specimens.items()):
                 check = QCheckBox(f"{specimen} ({channel_name(pair)})")
                 check.setStyleSheet(f"color: {self.CHANNEL_COLORS[index]};")
                 check.setChecked(pair in self.acq.channels)
                 check.toggled.connect(self._update_channel_controls)
                 self.channel_checks[pair] = check
-                channel_row.addWidget(check)
+                channel_grid.addWidget(check, index // 3, index % 3 + 1)
             self.apply_channels_btn = QPushButton("Apply channels")
             self.apply_channels_btn.clicked.connect(self._apply_channel_selection)
-            channel_row.addWidget(self.apply_channels_btn)
-            channel_row.addStretch()
+            channel_grid.addWidget(self.apply_channels_btn, 0, 4)
+            channel_grid.setColumnStretch(5, 1)
             self.channel_status = QLabel()
             self.channel_status.setWordWrap(True)
-            v.addLayout(channel_row)
+            v.addLayout(channel_grid)
             v.addWidget(self.channel_status)
         self.measurement_dock = self._create_dock("Measurement", "measurement_dock", w)
 
@@ -331,6 +342,8 @@ class MainWindow(QMainWindow):
         self.graph_layout_combo = QComboBox()
         self.graph_layout_combo.addItem("Separate by channel", False)
         self.graph_layout_combo.addItem("Combined", True)
+        if len(self.acq.channels) > 3:
+            self.graph_layout_combo.setCurrentIndex(1)
         layout_label.setBuddy(self.graph_layout_combo)
         self.graph_legend = QLabel()
         chart_controls.addWidget(layout_label)
@@ -401,6 +414,7 @@ class MainWindow(QMainWindow):
         self.change_folder_action = action(file_menu, "&Change recording folder…", self._choose_log_folder, "Ctrl+Shift+O")
         self.copy_path_action = action(file_menu, "&Copy file path", self._copy_log_path, "Ctrl+Shift+C")
         self.recording_settings_action = action(file_menu, "Recording &settings…", self._show_recording_settings, "Ctrl+,")
+        self.adc_settings_action = action(file_menu, "&ADC settings…", self._show_adc_settings)
         file_menu.addSeparator()
         self.collection_mode_action = QAction("Data collection mode", self)
         self.collection_mode_action.setCheckable(True)
@@ -540,7 +554,7 @@ class MainWindow(QMainWindow):
             "Choose Start measurement (Ctrl+Space) to begin reading and saving. "
             "Pause measurement (Ctrl+Space) stops both reading and saving. "
             "Starting again resumes the current session.\n\n"
-            "While paused, select EX1–EX3 in Measurement and choose Apply channels. "
+            "While paused, select the specimen pairs in Measurement and choose Apply channels. "
             "Selected pairs are scanned in pin order. A new CSV starts on the next reading.\n\n"
             "To change destination, pause first, then choose File > Change recording folder. "
             "A new session starts and existing files are kept. "
@@ -568,7 +582,7 @@ class MainWindow(QMainWindow):
             f"{APP_NAME} v{APP_VERSION}\n\n"
             "Measures voltage signals from cement-based piezoelectric composites "
             "for structural health monitoring research.\n\n"
-            "ADS1256 differential measurement, live graphs, and CSV recording.\n\n"
+            "Differential voltage measurement, live graphs, and CSV recording.\n\n"
             f"Current ADC: {type(self.acq.adc).__name__}\n"
             "Built with Python and PyQt6.")
 
@@ -660,7 +674,11 @@ class MainWindow(QMainWindow):
         failed = self.acq.recording_error is not None and not retrying
         running = self.acq._running
         self._update_channel_controls()
-        self.start_btn.setEnabled(not failed)
+        can_measure = not failed and self.adc_error is None
+        self.start_btn.setEnabled(can_measure)
+        self.adc_settings_action.setEnabled(
+            self.adc_preferences is not None and not running and self.acq.pending_recording is None
+        )
         self.start_btn.setText("Stopped" if failed else "Pause measurement" if running else "Start measurement")
         self.change_folder_btn.setEnabled(recorder is not None and not running and not failed)
         self.open_folder_btn.setEnabled(recorder is not None)
@@ -670,7 +688,7 @@ class MainWindow(QMainWindow):
         self.open_folder_action.setEnabled(self.open_folder_btn.isEnabled())
         self.change_folder_action.setEnabled(self.change_folder_btn.isEnabled())
         self.copy_path_action.setEnabled(self.copy_path_btn.isEnabled())
-        self.measurement_action.setEnabled(not failed)
+        self.measurement_action.setEnabled(can_measure)
         self.collection_mode_action.setEnabled(recorder is not None)
         self.measurement_action.setText("&Pause measurement" if running else "&Start measurement")
         if failed or retrying:
@@ -680,6 +698,8 @@ class MainWindow(QMainWindow):
             state, color = str(self.acq.recording_error), "#C62828"
         elif retrying:
             state, color = str(self.acq.recording_error) + " | Reading paused until this sample is saved", "#9A6700"
+        elif self.adc_error is not None:
+            state, color = "Waiting for the selected ADC", "#C62828"
         elif recorder is None:
             state, color = "Saving disabled - measurements are not recorded", "#9A6700"
         elif self.acq.pending_recording is not None:
@@ -759,6 +779,20 @@ class MainWindow(QMainWindow):
             return
         self._apply_recording_settings(dialog.recording_options(), dialog.remember.isChecked())
 
+    def _show_adc_settings(self):
+        if not self.adc_settings_action.isEnabled():
+            return
+        dialog = AdcSettingsDialog(self.adc_preferences, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            save_adc_preferences(dialog.preferences())
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "ADC settings", f"Could not save ADC preferences: {exc}")
+            return
+        self.adc_restart_requested = True
+        self.close()
+
     def _apply_recording_settings(self, options, remember=False):
         recorder = self.acq.recorder
         if recorder is None or self.acq._running or self.acq.recording_error is not None:
@@ -788,6 +822,8 @@ class MainWindow(QMainWindow):
         return True
 
     def _toggle(self):
+        if self.adc_error is not None:
+            return
         if self.acq.recording_error is not None and not self.acq.recording_retrying:
             return
         if self.acq._running:
@@ -818,10 +854,7 @@ class MainWindow(QMainWindow):
         self.acq.auto_gain.request_mode(gain)
 
     def _get_gain_options(self):
-        adc = getattr(self.acq, "adc", None)
-        if adc and hasattr(adc, "GAIN_MAP"):
-            return sorted(list(adc.GAIN_MAP.keys()))
-        return [1, 2, 4, 8, 16, 32, 64]
+        return [gain for gain in GAINS if gain <= getattr(self.acq.adc, "max_gain", 64)]
 
     def _set_current_gain(self):
         adc = getattr(self.acq, "adc", None)
@@ -841,12 +874,9 @@ class MainWindow(QMainWindow):
 
     def _update_range_label(self):
         adc = getattr(self.acq, "adc", None)
-        vref = float(getattr(adc, "vref", 2.5))
         gain = float(self.acq.last_scan_metadata.get("gain", getattr(adc, "gain", 1)))
         single_ended = bool(getattr(adc, "single_ended", True))
-        full_scale = vref / max(gain, 1.0)
-        if not single_ended:
-            full_scale *= 2.0
+        full_scale = full_scale_voltage(adc, gain)
         unit, scale, decimals = self._select_unit(full_scale)
         fs_scaled = full_scale * scale
         if single_ended:
@@ -867,13 +897,7 @@ class MainWindow(QMainWindow):
         return "V", 1.0, 6
 
     def _format_voltage(self, value_v: float) -> str:
-        adc = getattr(self.acq, "adc", None)
-        vref = float(getattr(adc, "vref", 2.5))
-        gain = float(getattr(adc, "gain", 1))
-        single_ended = bool(getattr(adc, "single_ended", True))
-        full_scale = vref / max(gain, 1.0)
-        if not single_ended:
-            full_scale *= 2.0
+        full_scale = full_scale_voltage(self.acq.adc)
         unit, scale, decimals = self._select_unit(full_scale)
         return f"{value_v * scale:.{decimals}f} {unit}"
 
@@ -886,6 +910,9 @@ class MainWindow(QMainWindow):
         parts = [source, channels]
         if len(self.acq.channels) > 1:
             parts.append("Sequential scan")
+        data_rate = getattr(self.acq.adc, "data_rate", None)
+        if data_rate is not None:
+            parts.append(f"ADC data rate {data_rate:g} SPS")
         if source == "MockAdc":
             parts.append("SIMULATED DATA")
         self.source_label.setText(" | ".join(parts))

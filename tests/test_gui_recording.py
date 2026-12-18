@@ -6,7 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -17,7 +17,8 @@ from core.recording import CsvRecorder
 from gui.main_window import MainWindow
 from hardware.adc import MockAdc
 from gui.recording_settings import RecordingSettingsDialog
-from config import load_recording_settings, save_recording_settings
+from config import load_adc_preferences, load_recording_settings, save_recording_settings
+from gui.adc_settings import AdcSettingsDialog
 from app_update import UpdateInfo
 from app_version import APP_NAME, APP_VERSION
 from gui.update_dialog import UpdateDialog
@@ -86,6 +87,8 @@ class RecordingUiTests(unittest.TestCase):
             self.assertEqual(window.windowTitle(), f"{APP_NAME} v{APP_VERSION}")
             self.assertFalse(window.acq._running)
             self.assertIsNone(window.acq.recorder.path)
+            self.assertEqual(list(window.channel_checks), [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)])
+            self.assertEqual(len(window.curves), 5)
             self.assertEqual(window.start_btn.text(), "Start measurement")
             window.start_btn.click()
             self.assertTrue(window.acq._running)
@@ -95,11 +98,70 @@ class RecordingUiTests(unittest.TestCase):
         with patch.object(main, "QApplication", return_value=self.app), \
              patch.object(self.app, "exec", side_effect=exercise_window), \
              patch.object(main, "MainWindow", side_effect=open_window), \
-             patch.object(main, "create_adc", return_value=self.adc), \
+             patch.object(main, "create_adc", return_value=(self.adc, None)), \
+             patch.object(main, "load_adc_preferences", return_value={"type": "auto", "data_rates": {}}), \
              patch.object(main, "load_recording_settings", return_value=settings), \
              self.assertRaises(SystemExit) as exited:
             main.main()
         self.assertEqual(exited.exception.code, 0)
+
+    def test_adc_settings_save_independent_rates_and_request_restart(self):
+        path = Path(self.temp.name) / "adc_settings.json"
+        self.win.adc_preferences = {"type": "ads1263", "data_rates": {}}
+        self.win._update_ui()
+
+        def configure(dialog):
+            self.assertEqual(dialog.data_rate.currentText(), "Board default (400 SPS)")
+            dialog.data_rate.setCurrentIndex(dialog.data_rate.findData(100))
+            dialog.board.setCurrentIndex(dialog.board.findData("ads1256"))
+            self.assertEqual(dialog.data_rate.currentText(), "Board default (30 SPS)")
+            dialog.data_rate.setCurrentIndex(dialog.data_rate.findData(50))
+            dialog.board.setCurrentIndex(dialog.board.findData("ads1263"))
+            self.assertEqual(dialog.data_rate.currentData(), 100)
+            dialog.board.setCurrentIndex(dialog.board.findData("ads1256"))
+            return 1
+
+        with patch("config.ADC_SETTINGS_PATH", path), patch.object(AdcSettingsDialog, "exec", configure):
+            self.assertTrue(self.win.adc_settings_action.isEnabled())
+            self.win._show_adc_settings()
+        self.assertTrue(self.win.adc_restart_requested)
+        self.assertEqual(load_adc_preferences(path), {
+            "type": "ads1256", "data_rates": {"ads1263": 100, "ads1256": 50},
+        })
+        self.assertFalse(self.acq._running)
+        self.assertIsNone(self.recorder.path)
+
+    def test_required_adc_failure_blocks_measurement_but_leaves_settings_available(self):
+        window = MainWindow(self.acq, adc_preferences={"type": "ads1256", "data_rates": {}},
+                            adc_error="ADS1256 initialization failed")
+        self.addCleanup(window.close)
+        self.assertFalse(window.start_btn.isEnabled())
+        self.assertTrue(window.adc_settings_action.isEnabled())
+        window._toggle()
+        self.assertFalse(self.acq._running)
+
+    def test_application_uses_saved_board_and_its_data_rate(self):
+        import main
+
+        for board, pairs in (("ads1256", [(0, 1)]),
+                             ("ads1263", [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)])):
+            with self.subTest(board=board):
+                preferences = {"type": board, "data_rates": {"ads1256": 50, "ads1263": 100}}
+                settings = dict(main.DEFAULT["recording"], directory=self.temp.name)
+                window = Mock()
+                window.update_requested = False
+                window.adc_restart_requested = False
+                with patch.object(main, "QApplication", return_value=self.app), \
+                     patch.object(self.app, "exec", return_value=0), \
+                     patch.object(main, "MainWindow", return_value=window) as open_window, \
+                     patch.object(main, "create_adc", return_value=(self.adc, None)) as create_adc, \
+                     patch.object(main, "load_adc_preferences", return_value=preferences), \
+                     patch.object(main, "load_recording_settings", return_value=settings), \
+                     self.assertRaises(SystemExit):
+                    main.main()
+                self.assertEqual(create_adc.call_args.args[0]["type"], board)
+                self.assertEqual(create_adc.call_args.args[0]["data_rate"], preferences["data_rates"][board])
+                self.assertEqual(open_window.call_args.kwargs["acquisition_manager"].channels, pairs)
 
     def test_specimen_selection_reads_fixed_pairs_and_rotates_csv(self):
         first, second, third = (0, 1), (2, 3), (4, 5)

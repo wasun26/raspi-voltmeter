@@ -3,6 +3,7 @@ import math
 import json
 import time
 from queue import SimpleQueue
+from hardware.adc import full_scale_voltage
 
 
 GAINS = (1, 2, 4, 8, 16, 32, 64)
@@ -113,7 +114,8 @@ def read_scan(adc, channels, averaging, controller):
     event, duration = controller.begin_scan(adc, time.monotonic())
     gain = adc.gain
     vref = adc.vref
-    full_scale = vref / gain * (1 if adc.single_ended else 2)
+    full_scale = full_scale_voltage(adc)
+    max_code = getattr(adc, "max_code", 0x7FFFFF)
     readings = ScanReadings(metadata={
         "gain": gain, "vref_V": vref, "gain_mode": "auto" if controller.enabled else "manual",
         "gain_event": event, "gain_change_s": duration,
@@ -126,18 +128,20 @@ def read_scan(adc, channels, averaging, controller):
     scan_clipped = False
     for channel in channels:
         values, raw_values, timestamps = [], [], []
+        clipped = False
         for _ in range(averaging):
             voltage = adc.read_voltage(channel)
             if not math.isfinite(voltage):
                 raise ValueError("ADC returned a non-finite voltage")
-            timestamps.append(time.time())
+            timestamps.append(getattr(adc, "last_conversion_unix_s", None) or time.time())
             values.append(voltage)
-            raw_values.append(getattr(adc, "last_raw", round(voltage / full_scale * 0x7FFFFF)))
-        peak = max(abs(raw) / 0x7FFFFF for raw in raw_values)
-        clipped = any(raw >= 0x7FFFFF or raw <= -0x800000 for raw in raw_values)
+            raw_values.append(getattr(adc, "last_raw", round(voltage / full_scale * max_code)))
+            clipped |= getattr(adc, "last_overrange", False)
+        peak = min(1.0, max(abs(raw) / max_code for raw in raw_values))
+        clipped |= any(raw >= max_code or raw < -max_code for raw in raw_values)
         # Mock uses symmetric signed endpoints.
         if type(adc).__name__ == "MockAdc":
-            clipped = clipped or min(raw_values) <= -0x7FFFFF
+            clipped = clipped or min(raw_values) <= -max_code
         readings[channel] = sum(values) / averaging
         readings.metadata["channels"][channel] = {
             "conversion_start_unix_s": timestamps[0], "conversion_end_unix_s": timestamps[-1],

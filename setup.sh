@@ -74,7 +74,7 @@ esac
 echo "Detected board: ${PI_MODEL}"
 
 # Pi 5 uses the RP1 GPIO controller. rpi-lgpio provides the RPi.GPIO-compatible
-# API used by the Waveshare-style ADS1256 driver. Older models use RPi.GPIO.
+# API used by the Waveshare ADC drivers. Older models use RPi.GPIO.
 GPIO_PACKAGE="python3-rpi.gpio"
 if [[ "$PI_MODEL" == *"Raspberry Pi 5"* ]]; then
     GPIO_PACKAGE="python3-rpi-lgpio"
@@ -161,6 +161,6 @@ echo ""
 echo "4. Check SPI devices:"
 echo "   sudo ls /dev/spi*"
 echo ""
-echo "5. To validate ADS1256 hardware:"
-echo "   python serial_monitor.py --adc ads1256 --rate 30 --channels 0-1 --count 10"
+echo "5. To validate one ADS1263 input:"
+echo "   python serial_monitor.py --adc ads1263 --rate 5 --channels 0-1 --count 10"
 echo ""

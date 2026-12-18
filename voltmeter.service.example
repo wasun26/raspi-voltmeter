@@ -1,5 +1,5 @@
 [Unit]
-Description=ADS1256 durable CSV recorder
+Description=ADS1263 differential voltage recorder
 After=local-fs.target
 # If logging to a mounted drive, set RequiresMountsFor=/mnt/measurement
 
@@ -8,7 +8,7 @@ Type=simple
 # Replace User and all /home/pi paths for your installation.
 User=pi
 WorkingDirectory=/home/pi/raspi-voltmeter
-ExecStart=/home/pi/raspi-voltmeter/.venv/bin/python -u serial_monitor.py --adc ads1256 --channels 0-1 --rate 30 --quiet --log-dir /home/pi/raspi-voltmeter/logs
+ExecStart=/home/pi/raspi-voltmeter/.venv/bin/python -u serial_monitor.py --adc ads1263 --channels 0-1,2-3,4-5,6-7,8-9 --rate 30 --quiet --log-dir /home/pi/raspi-voltmeter/logs
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=120

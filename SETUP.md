@@ -7,19 +7,19 @@ override the startup config default. Terminal flags/config are independent.
 
 Choose **Auto** from the GUI Gain control before entering data collection mode,
 or use `--auto-gain` with `serial_monitor.py`. For unattended startup, set
-`DEFAULT["auto_gain"]["enabled"] = True` in `config.py`. Manual x64 remains the
+`DEFAULT["auto_gain"]["enabled"] = True` in `config.py`. Manual x1 is the ADS1263
 default. Auto starts at x1, uses one gain for all sequential channels, reduces at
 80% full scale (clipping returns to minimum), and increases after 10 seconds below
 20%. Gain limits, thresholds and a 3-second increase cooldown live in that section.
-Gain changes wait for ADS1256 auto-calibration and can create acquisition gaps.
+The ADS1263 verifies gain changes before the next scan.
 Do not combine `--gain` and `--auto-gain`. ADC data rate is unchanged by Auto.
 
 Before real use, validate safe input voltage/common-mode range, protection and
 high-impedance sensor conditioning. Auto gain is not input protection. Test a
 shorted differential input with proper AGND reference, known positive/negative
-voltages and controlled transients, then the sequential EX1-EX3 scan. Verify CSV
+voltages and controlled transients, then the sequential EX1–EX5 scan. Verify CSV
 gain, raw counts, conversion timestamps, clipping flags and post-change settling
-against a reference instrument. Current automated validation uses MockAdc only.
+against a reference instrument. Raspberry Pi hardware validation is pending.
 
 The installed version appears in the Piezoelectric Monitor window title, status
 bar, and Help → About Piezoelectric Monitor. Release numbers live in `VERSION`.
@@ -46,9 +46,9 @@ support. Setup needs internet access to install dependencies.
 
 On Raspberry Pi OS, setup upgrades system packages and installs the SPI and GPIO
 dependencies. Reboot if setup enables SPI or changes group permissions. Use this
-platform with the ADS1256. The other platforms use MockAdc on desktop computers.
+platform with the ADS1263 HAT. The other platforms use MockAdc on desktop computers.
 ZIP installations use manual updates. Keep existing measurement CSVs and any
-`gain_settings.json` or `recording_settings.json` when switching folders.
+`gain_settings.json`, `recording_settings.json` or `adc_settings.json` when switching folders.
 
 ## Build and publish release packages
 
@@ -101,10 +101,10 @@ supplied copy under `.git` when the release adds the updater itself.
 
 - Raspberry Pi with Raspberry Pi OS
 - SPI enabled
-- ADS1256 board wired to the configured GPIO pins
+- Waveshare High-Precision AD HAT (SKU 18983) mounted on the 40-pin header
 - Internet connection for package installation
 
-Default ADS1256 wiring/configuration for the Raspberry Pi side:
+The ADS1263 HAT uses SPI mode 1 at 1 MHz and these Raspberry Pi signals.
 
 | Signal | BCM pin |
 | --- | ---: |
@@ -113,14 +113,18 @@ Default ADS1256 wiring/configuration for the Raspberry Pi side:
 | CS | 22 |
 | SPI bus/device | 0 / 0 |
 
-Default analog input wiring for the concrete resistance measurement instrument:
+| Specimen | Positive | Negative |
+| --- | --- | --- |
+| EX1 | AIN0 | AIN1 |
+| EX2 | AIN2 | AIN3 |
+| EX3 | AIN4 | AIN5 |
+| EX4 | AIN6 | AIN7 |
+| EX5 | AIN8 | AIN9 |
 
-| Instrument output | Waveshare ADS1256 input |
-| --- | --- |
-| Positive mV signal | `AD0` / `AIN0` |
-| Negative mV signal | `AD1` / `AIN1` |
-
-The application reads this as differential `AD0-AD1`, with `GAIN=64` and `30 SPS`.
+Before connecting a specimen, characterize its voltage and impedance and review
+input protection, a bias/return path and the common-mode limits. Use a known
+safe source with a defined common mode to validate EX1 first. [Waveshare pinout](https://www.waveshare.com/wiki/High-Precision_AD_HAT)
+[TI ADS1263 datasheet](https://www.ti.com/lit/ds/symlink/ads1263.pdf)
 
 ### Quick Setup
 
@@ -148,7 +152,7 @@ ls /dev/spi*
 Run the terminal monitor:
 
 ```bash
-python serial_monitor.py --adc ads1256 --rate 30 --channels 0-1 --count 10
+python serial_monitor.py --adc ads1263 --rate 5 --channels 0-1 --count 10
 ```
 
 Run the GUI:
@@ -215,51 +219,38 @@ To start the GUI with the project's `.venv` automatically, double-click
 
 Runtime defaults are in `config.py`.
 
-Important ADS1256 fields:
+In the GUI, pause measurement, then open **File → ADC settings**. Select the
+board and its ADC data rate, then choose **Apply and restart**. The app remembers
+each board's selected rate in `adc_settings.json`. Gain and scan target are in
+the **Measurement** panel. An unavailable explicitly selected board leaves
+the ADC settings menu available and disables measurement until the next
+successful restart. Power down the Raspberry Pi before swapping HATs.
 
-```python
-"adc": {
-    "type": "auto",
-    "spi_bus": 0,
-    "spi_device": 0,
-    "drdy_pin": 17,
-    "reset_pin": 18,
-    "cs_pin": 22,
-    "spi_hz": 20000,
-    "vref": 2.5,
-    "gain": 64,
-    "data_rate": 30,
-    "single_ended": False,
-    "validate_chip_id": True,
-    "expected_chip_id": 3,
-}
-```
+For the terminal, pass `--adc` or set `DEFAULT["adc"]["type"]` in `config.py`.
+Use `auto` to try ADS1263 and fall
+back to mock, `ads1263` or `ads1256` to require the respective hardware, or
+`mock` to simulate the new board. `ADC_PROFILES` contains model-specific defaults.
 
-Use `"type": "mock"` to force mock mode. Use `"type": "ads1256"` to require real hardware and fail if the ADS1256 cannot initialize.
+For ADS1263, the ADC1 defaults are x1, an internal 2.5 V reference, Sinc1,
+a 1.1 ms preconversion delay and 400 SPS. In the terminal, `--data-rate` sets
+the ADC conversion rate, rounded to a supported setting. `--rate` sets the
+target complete scans/s. With the explicit legacy ADS1256 backend, the scan
+target also supplies the ADC rate if `--data-rate` is omitted. The terminal
+reports measured throughput after a run.
 
-You can also force real hardware from the terminal without editing `config.py`:
+The default channel list selects EX1–EX5 for ADS1263 and EX1 for ADS1256.
+For a smaller startup set, set `DEFAULT["channels"]` to a list of pairs, for
+example `[(0, 1), (4, 5)]`. In the GUI, pause, choose pairs under **Measurement**,
+then **Apply channels**. A channel change starts a new CSV at the next reading.
 
-```bash
-python serial_monitor.py --adc ads1256 --rate 30 --channels 0-1 --count 10
-```
-
-The default channel list is:
-
-```python
-"channels": [(0, 1)]
-```
-
-This enables differential `EX1` (`AD0-AD1`) at startup. In the GUI, pause,
-select the desired channels under **Measurement**, choose **Apply channels**,
-and start measurement. EX2 uses `AD2-AD3` and EX3 uses `AD4-AD5`.
-Leave `AD6-AD7` available as a spare/reference. To enable EX1 and EX3 at
-startup, set `"channels": [(0, 1), (4, 5)]` in `config.py`.
-
-The ADS1256 reads enabled pairs sequentially. A channel change starts a new
-CSV on the next reading. To verify a non-adjacent selection without hardware:
+Check a single pair, then validate all five with known signals before connecting
+specimens. In Recording settings, enable detailed metadata to save conversion
+timestamps and signed counts for each pair.
 
 ```bash
-python serial_monitor.py --mock --rate 5 --channels 0-1,4-5 --count 5 --no-log
+python serial_monitor.py --adc ads1263 --rate 5 --channels 0-1 --count 10
+python serial_monitor.py --adc ads1263 --rate 5 --channels 0-1,2-3,4-5,6-7,8-9 --count 20
+python serial_monitor.py --mock --rate 5 --count 5 --no-log
 ```
 
 ## Troubleshooting
@@ -285,19 +276,16 @@ bash setup.sh
 sudo reboot
 ```
 
-### ADS1256 chip ID mismatch
+### ADC chip ID mismatch
 
-Check wiring, power, SPI enablement, and the configured pins in `config.py`. The default expected chip ID is `3`, matching the Waveshare sample.
+Check power, SPI enablement, GPIO mapping and board type. The expected chip IDs
+are 1 for ADS1263 and 3 for ADS1256.
 
 ### Reading clips or stays near range limit
 
-With `VREF=2.5V` and `GAIN=64`, the differential full-scale range is approximately:
-
-```text
-+/-78.125 mV
-```
-
-If the measured signal can exceed this range, reduce gain to `32`, `16`, or `8` in `config.py`.
+The ADS1263 nominal differential range is ±2.5 V divided by gain. Check each
+input's common mode and the differential level against the datasheet. At gains
+above x1, reduce gain if the signal clips. [TI ADS1263 datasheet](https://www.ti.com/lit/ds/symlink/ads1263.pdf)
 
 ### GUI display issues over SSH
 
@@ -325,11 +313,11 @@ startup. With no display, use the terminal service below to avoid GUI overhead.
 Verify CSV output before installing the service:
 
 ```bash
-python serial_monitor.py --adc ads1256 --channels 0-1 --rate 30 --count 10
+python serial_monitor.py --adc ads1263 --channels 0-1,2-3,4-5,6-7,8-9 --rate 30 --count 10
 ```
 
-CSV files are in `logs/` by default. Confirm the terminal reports `ADC: ADS1256`
-and the default CSV has ten data rows in its `AD0-AD1_mV` column. If a saved
+CSV files are in `logs/` by default. Confirm the terminal reports `ADC: ADS1263`
+and the default CSV has ten data rows and five voltage columns. If a saved
 column selection is active, choose **Voltage only (mV)** in Recording settings
 and remember the change to restore the default for GUI and terminal runs.
 
